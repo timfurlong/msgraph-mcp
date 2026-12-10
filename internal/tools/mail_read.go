@@ -20,22 +20,34 @@ import (
 // results stay newest first across pages.
 const sortClause = "receivedDateTime ge 1900-01-01T00:00:00Z"
 
+// messageFields is the property set Graph returns for a message when no
+// $select is given. include_unsubscribe names them all, because Graph
+// returns internetMessageHeaders only when $select asks for it.
+const messageFields = "id,createdDateTime,lastModifiedDateTime,changeKey,categories," +
+	"receivedDateTime,sentDateTime,hasAttachments,internetMessageId,subject," +
+	"bodyPreview,importance,parentFolderId,conversationId,conversationIndex," +
+	"isDeliveryReceiptRequested,isReadReceiptRequested,isRead,isDraft,webLink," +
+	"inferenceClassification,body,sender,from,toRecipients,ccRecipients," +
+	"bccRecipients,replyTo,flag"
+
 type listMessagesIn struct {
-	FolderID   string  `json:"folder_id"`
-	Mailbox    *string `json:"mailbox"`
-	Limit      int     `json:"limit"`
-	PageToken  *string `json:"page_token"`
-	IncludeRaw bool    `json:"include_raw"`
-	UnreadOnly bool    `json:"unread_only"`
-	Filter     *string `json:"filter"`
+	FolderID           string  `json:"folder_id"`
+	Mailbox            *string `json:"mailbox"`
+	Limit              int     `json:"limit"`
+	PageToken          *string `json:"page_token"`
+	IncludeRaw         bool    `json:"include_raw"`
+	UnreadOnly         bool    `json:"unread_only"`
+	Filter             *string `json:"filter"`
+	IncludeUnsubscribe bool    `json:"include_unsubscribe"`
 }
 
 type searchMessagesIn struct {
-	Query      string  `json:"query"`
-	Mailbox    *string `json:"mailbox"`
-	Limit      int     `json:"limit"`
-	PageToken  *string `json:"page_token"`
-	IncludeRaw bool    `json:"include_raw"`
+	Query              string  `json:"query"`
+	Mailbox            *string `json:"mailbox"`
+	Limit              int     `json:"limit"`
+	PageToken          *string `json:"page_token"`
+	IncludeRaw         bool    `json:"include_raw"`
+	IncludeUnsubscribe bool    `json:"include_unsubscribe"`
 }
 
 type getMessageIn struct {
@@ -92,10 +104,22 @@ func quoteSearch(query string) (string, error) {
 	return `"` + escaped + `"`, nil
 }
 
-func messagePage(resp M, includeRaw bool) M {
+// selectUnsubscribe asks a first page for the unsubscribe headers too. A
+// continuation URL already carries the $select.
+func selectUnsubscribe(q url.Values, include bool) {
+	if include {
+		q.Set("$select", messageFields+",internetMessageHeaders")
+	}
+}
+
+func messagePage(resp M, includeRaw, includeUnsubscribe bool) M {
 	out := []any{}
 	for _, m := range items(resp) {
-		out = append(out, trim.Message(m, false, includeRaw))
+		t := trim.Message(m, false, includeRaw)
+		if includeUnsubscribe {
+			t["unsubscribe"] = trim.Unsubscribe(m["internetMessageHeaders"])
+		}
+		out = append(out, t)
 	}
 	return page(out, resp["@odata.nextLink"])
 }
@@ -109,12 +133,13 @@ func registerMailRead(s *mcp.Server, g *graph.Client) {
 		if f := listFilter(in.UnreadOnly, in.Filter); f != "" {
 			q.Set("$filter", f)
 		}
+		selectUnsubscribe(q, in.IncludeUnsubscribe)
 		path := graph.Root(in.Mailbox) + "/mailFolders/" + seg(in.FolderID) + "/messages"
 		resp, err := fetchPage(ctx, g, path, q, in.PageToken)
 		if err != nil {
 			return nil, err
 		}
-		return messagePage(resp, in.IncludeRaw), nil
+		return messagePage(resp, in.IncludeRaw, in.IncludeUnsubscribe), nil
 	})
 
 	add(s, "search_messages", func(ctx context.Context, in searchMessagesIn) (any, error) {
@@ -130,20 +155,43 @@ func registerMailRead(s *mcp.Server, g *graph.Client) {
 				return nil, err
 			}
 			q = url.Values{"$top": {itoa(in.Limit)}, "$search": {search}}
+			selectUnsubscribe(q, in.IncludeUnsubscribe)
 		}
 		resp, err := fetchPage(ctx, g, graph.Root(in.Mailbox)+"/messages", q, in.PageToken)
 		if err != nil {
 			return nil, err
 		}
-		return messagePage(resp, in.IncludeRaw), nil
+		return messagePage(resp, in.IncludeRaw, in.IncludeUnsubscribe), nil
 	})
 
 	add(s, "get_message", func(ctx context.Context, in getMessageIn) (any, error) {
-		msg, err := g.Do(ctx, "GET", messagePath(in.Mailbox, in.MessageID), nil, nil)
+		path := messagePath(in.Mailbox, in.MessageID)
+		// Graph returns internetMessageHeaders only when $select names it, and
+		// a $select drops every property it doesn't name, so the headers come
+		// from a second request, sent alongside the first.
+		type result struct {
+			msg M
+			err error
+		}
+		headers := make(chan result, 1)
+		go func() {
+			h, err := g.Do(ctx, "GET", path, url.Values{"$select": {"internetMessageHeaders"}}, nil)
+			headers <- result{h, err}
+		}()
+		msg, err := g.Do(ctx, "GET", path, nil, nil)
+		h := <-headers
 		if err != nil {
 			return nil, err
 		}
-		return trim.Message(msg, in.IncludeBody, in.IncludeRaw), nil
+		if h.err != nil {
+			return nil, h.err
+		}
+		if hs, ok := h.msg["internetMessageHeaders"]; ok && msg != nil {
+			msg["internetMessageHeaders"] = hs
+		}
+		t := trim.Message(msg, in.IncludeBody, in.IncludeRaw)
+		t["unsubscribe"] = trim.Unsubscribe(msg["internetMessageHeaders"])
+		return t, nil
 	})
 
 	add(s, "list_attachments", func(ctx context.Context, in listAttachmentsIn) (any, error) {

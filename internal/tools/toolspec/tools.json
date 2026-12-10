@@ -16,7 +16,7 @@
   },
   {
     "name": "list_messages",
-    "description": "List messages from a mail folder, newest first.\n\nFiltered results are newest first too. When `filter` or `unread_only` is\ngiven, the server-side $filter starts with\n`receivedDateTime ge 1900-01-01T00:00:00Z and`, because Graph only sorts a\nfiltered query by receivedDateTime when the filter names it first. That\nclause matches every message, so it doesn't narrow the results.\n\nArgs:\n    folder_id: Folder id, or a well-known name (inbox, sentitems, drafts,\n        deleteditems, archive, junkemail). Default: inbox.\n    mailbox: Optional mailbox (email or user ID). Default: signed-in user.\n    limit: 1-100. Default 25.\n    page_token: Pass next_page_token from a previous result to continue.\n    include_raw: Include the raw Graph payload under \"raw\" on each item.\n    unread_only: When True, only return messages where isRead is false.\n        Adds `isRead eq false` to the server-side $filter.\n    filter: Raw OData $filter expression applied server-side. Combined\n        with `unread_only` using `and`. Examples:\n        `from/emailAddress/address eq 'a@x.com'`,\n        `hasAttachments eq true`,\n        `contains(subject,'report')`,\n        `receivedDateTime ge 2026-05-01T00:00:00Z`.\n        Cannot be combined with $search — use `search_messages` for that.\n\nReturns:\n    {\"items\": [trimmed_message, ...], \"next_page_token\": str | None}\n",
+    "description": "List messages from a mail folder, newest first.\n\nFiltered results are newest first too. When `filter` or `unread_only` is\ngiven, the server-side $filter starts with\n`receivedDateTime ge 1900-01-01T00:00:00Z and`, because Graph only sorts a\nfiltered query by receivedDateTime when the filter names it first. That\nclause matches every message, so it doesn't narrow the results.\n\nArgs:\n    folder_id: Folder id, or a well-known name (inbox, sentitems, drafts,\n        deleteditems, archive, junkemail). Default: inbox.\n    mailbox: Optional mailbox (email or user ID). Default: signed-in user.\n    limit: 1-100. Default 25.\n    page_token: Pass next_page_token from a previous result to continue.\n    include_raw: Include the raw Graph payload under \"raw\" on each item.\n    unread_only: When True, only return messages where isRead is false.\n        Adds `isRead eq false` to the server-side $filter.\n    filter: Raw OData $filter expression applied server-side. Combined\n        with `unread_only` using `and`. Examples:\n        `from/emailAddress/address eq 'a@x.com'`,\n        `hasAttachments eq true`,\n        `contains(subject,'report')`,\n        `receivedDateTime ge 2026-05-01T00:00:00Z`.\n        Cannot be combined with $search — use `search_messages` for that.\n    include_unsubscribe: When True, each item also carries `unsubscribe`,\n        the message's mailing-list unsubscribe options (see get_message).\n        Off by default: it makes Graph return every message's headers.\n\nReturns:\n    {\"items\": [trimmed_message, ...], \"next_page_token\": str | None}\n",
     "inputSchema": {
       "properties": {
         "folder_id": {
@@ -74,6 +74,11 @@
           ],
           "default": null,
           "title": "Filter"
+        },
+        "include_unsubscribe": {
+          "default": false,
+          "title": "Include Unsubscribe",
+          "type": "boolean"
         }
       },
       "title": "_list_messagesArguments",
@@ -82,7 +87,7 @@
   },
   {
     "name": "search_messages",
-    "description": "Search messages across all folders using Graph $search.\n\nWrite the query as plain text or KQL. The tool adds the outer quotes and\nescaping that Graph's $search needs, so double quotes you write mark\nexact phrases. Examples:\n`budget review` (messages containing both words),\n`\"weekly report\"` (that exact phrase),\n`\"Q3 plan\" review` (a phrase plus a word),\n`from:alice subject:\"report\"` (KQL fielded predicates),\n`from:alice OR from:bob` (operators in uppercase).\nAn empty query or one with an unbalanced `\"` is rejected before the call,\nsince Graph would answer the latter with unfiltered mail.\nGraph sorts results by sent date, newest first.\n\nGraph does not allow combining $search with $filter or $orderby, and KQL\nhas no `isread`/`unread`/`flag`/`in` predicates. To filter by isRead /\nsender / date / attachments while keyword-matching, use `list_messages`\nwith `filter=\"contains(subject,'…')\"` (or `contains(body/content,'…')`)\ninstead — that path supports the full $filter grammar.\n\nArgs:\n    query: Plain text or KQL. Words match the from, subject and body\n        fields; double-quoted phrases match literally; KQL `field:value`\n        forms (such as from, to, cc, subject, body, attachment,\n        participants, received, hasAttachments) target one field.\n    mailbox: Optional mailbox.\n    limit: 1-100.\n    page_token: Continuation token.\n    include_raw: Include raw payloads.\n",
+    "description": "Search messages across all folders using Graph $search.\n\nWrite the query as plain text or KQL. The tool adds the outer quotes and\nescaping that Graph's $search needs, so double quotes you write mark\nexact phrases. Examples:\n`budget review` (messages containing both words),\n`\"weekly report\"` (that exact phrase),\n`\"Q3 plan\" review` (a phrase plus a word),\n`from:alice subject:\"report\"` (KQL fielded predicates),\n`from:alice OR from:bob` (operators in uppercase).\nAn empty query or one with an unbalanced `\"` is rejected before the call,\nsince Graph would answer the latter with unfiltered mail.\nGraph sorts results by sent date, newest first.\n\nGraph does not allow combining $search with $filter or $orderby, and KQL\nhas no `isread`/`unread`/`flag`/`in` predicates. To filter by isRead /\nsender / date / attachments while keyword-matching, use `list_messages`\nwith `filter=\"contains(subject,'…')\"` (or `contains(body/content,'…')`)\ninstead — that path supports the full $filter grammar.\n\nArgs:\n    query: Plain text or KQL. Words match the from, subject and body\n        fields; double-quoted phrases match literally; KQL `field:value`\n        forms (such as from, to, cc, subject, body, attachment,\n        participants, received, hasAttachments) target one field.\n    mailbox: Optional mailbox.\n    limit: 1-100.\n    page_token: Continuation token.\n    include_raw: Include raw payloads.\n    include_unsubscribe: When True, each item also carries `unsubscribe`,\n        the message's mailing-list unsubscribe options (see get_message).\n        Off by default: it makes Graph return every message's headers.\n",
     "inputSchema": {
       "properties": {
         "query": {
@@ -122,6 +127,11 @@
           "default": false,
           "title": "Include Raw",
           "type": "boolean"
+        },
+        "include_unsubscribe": {
+          "default": false,
+          "title": "Include Unsubscribe",
+          "type": "boolean"
         }
       },
       "required": [
@@ -133,7 +143,7 @@
   },
   {
     "name": "get_message",
-    "description": "Fetch a single message by id.\n\nArgs:\n    message_id: Graph message id.\n    mailbox: Optional mailbox.\n    include_body: When True, the full body is returned. Default False\n        (snippet only).\n    include_raw: Include the raw Graph payload under \"raw\".\n\nReturns:\n    Trimmed message object.\n",
+    "description": "Fetch a single message by id.\n\nArgs:\n    message_id: Graph message id.\n    mailbox: Optional mailbox.\n    include_body: When True, the full body is returned. Default False\n        (snippet only).\n    include_raw: Include the raw Graph payload under \"raw\".\n\nReturns:\n    Trimmed message object. Its `unsubscribe` is null when the message has\n    no List-Unsubscribe header, otherwise\n    {\"one_click\": bool, \"mailto\": [str], \"urls\": [str]}: the header's\n    mailto: and web entries, and whether the first https URL takes an\n    RFC 8058 one-click POST (List-Unsubscribe-Post). unsubscribe_message\n    acts on these. With include_raw, \"raw\" also carries Graph's\n    internetMessageHeaders.\n",
     "inputSchema": {
       "properties": {
         "message_id": {
@@ -1111,6 +1121,45 @@
     }
   },
   {
+    "name": "unsubscribe_message",
+    "description": "Unsubscribe from the mailing list a message came from.\n\nUses the message's List-Unsubscribe header (see get_message's\n`unsubscribe`), so only call it when the user asked to unsubscribe:\nit contacts the sender. Two ways, chosen by `method`:\n- one_click: an RFC 8058 one-click POST (body\n  `List-Unsubscribe=One-Click`, no cookies or credentials) from this\n  machine to the header's first https URL. Needs\n  `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. The message stays\n  where it is.\n- mailto: Graph's message unsubscribe action (beta), which emails the\n  first mailto: entry from the mailbox and moves the message to Deleted\n  Items.\n- auto (default): one_click when offered, else mailto; also mailto when\n  the one-click POST fails.\nA message whose header has only web links without one-click support, or\nno header at all, returns an error saying so: those need a browser.\n\nArgs:\n    message_id: Graph message id.\n    mailbox: Optional mailbox.\n    method: auto, one_click or mailto. Default auto.\n\nReturns:\n    {\"id\", \"subject\", \"from\", \"method\": \"one_click\" | \"mailto\", plus\n    \"url\" and \"status\" (HTTP) for one_click, or \"mailto\" and \"moved_to\"\n    for mailto, and \"one_click_error\" when auto fell back to mailto}.\n",
+    "inputSchema": {
+      "properties": {
+        "message_id": {
+          "title": "Message Id",
+          "type": "string"
+        },
+        "mailbox": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mailbox"
+        },
+        "method": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "one_click",
+            "mailto"
+          ],
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id"
+      ],
+      "title": "_unsubscribe_messageArguments",
+      "type": "object"
+    }
+  },
+  {
     "name": "batch_archive_messages",
     "description": "Archive a list of messages (bulk move to the Archive well-known folder).",
     "inputSchema": {
@@ -1304,6 +1353,38 @@
         "message_ids"
       ],
       "title": "_unflagArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "batch_unsubscribe_messages",
+    "description": "Unsubscribe from the mailing lists of up to 100 messages.\n\nRuns unsubscribe_message with method=auto on each message, a few at a\ntime, so it contacts each sender: only call it when the user asked to\nunsubscribe from these lists. Messages from the same list need only one\nof their ids.\n\nArgs:\n    message_ids: Graph message ids, 1-100.\n    mailbox: Optional mailbox.\n\nReturns:\n    {\"results\": [{\"id\", \"ok\", \"method\" or \"error\", and\n    \"one_click_error\" when it fell back to mailto}, ...],\n    \"summary\": {\"total\", \"succeeded\", \"failed\"}}\n",
+    "inputSchema": {
+      "properties": {
+        "message_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Message Ids",
+          "type": "array"
+        },
+        "mailbox": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mailbox"
+        }
+      },
+      "required": [
+        "message_ids"
+      ],
+      "title": "_batch_unsubscribe_messagesArguments",
       "type": "object"
     }
   },

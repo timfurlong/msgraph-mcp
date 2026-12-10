@@ -29,6 +29,15 @@ directory) to write the bytes to disk and get back {path, content_type,
 size_bytes} instead — use that for non-image content or when you want a
 file on disk. Other content without ` + "`save_path`" + ` still returns base64.
 
+Unsubscribing: get_message returns ` + "`unsubscribe`" + `, the message's
+List-Unsubscribe options (mailto: entries, web URLs, and whether one-click
+works), or null when it has none. list_messages and search_messages add it
+with ` + "`include_unsubscribe=true`" + `. unsubscribe_message (or
+batch_unsubscribe_messages, up to 100 ids) acts on it: an RFC 8058
+one-click POST to the sender when offered, else Graph's mailto unsubscribe.
+Both contact the sender, so call them only when the user asked to
+unsubscribe. Messages with no usable header need a browser.
+
 Pagination: list/search tools accept ` + "`limit`" + ` (1-100, default 25) and
 ` + "`page_token`" + `. Pass the returned ` + "`next_page_token`" + ` back as ` + "`page_token`" + `
 to fetch the next page.

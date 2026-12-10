@@ -1,6 +1,10 @@
 package trim
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/timfurlong/msgraph-mcp/internal/unsub"
+)
 
 // Message trims a Graph message.
 func Message(raw M, includeBody, includeRaw bool) M {
@@ -34,6 +38,30 @@ func Message(raw M, includeBody, includeRaw bool) M {
 		t["body"] = body["content"]
 	}
 	return withRaw(t, raw, includeRaw)
+}
+
+// Unsubscribe summarizes a message's internetMessageHeaders as the
+// mailing-list unsubscribe options they offer: the mailto: and web entries
+// of List-Unsubscribe, and whether the first https entry takes an RFC 8058
+// one-click POST. It's nil when there is no List-Unsubscribe header to use.
+func Unsubscribe(headers any) any {
+	info, ok := unsub.FromHeaders(list(headers))
+	if !ok {
+		return nil
+	}
+	return M{
+		"one_click": info.OneClick,
+		"mailto":    anyList(info.Mailto),
+		"urls":      anyList(info.URLs),
+	}
+}
+
+func anyList(s []string) []any {
+	out := []any{}
+	for _, v := range s {
+		out = append(out, v)
+	}
+	return out
 }
 
 // Folder trims a mail folder.
