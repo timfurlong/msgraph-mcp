@@ -143,6 +143,9 @@ func TestDeltaMessagesFillsPartialUpdate(t *testing.T) {
 	})
 	got := callJSON(t, cs, "delta_messages", nil)
 	msgs := got["messages"].([]any)
+	if f.Requests[1].Path != "/me/messages/m1" {
+		t.Fatalf("fill-in GET %s", f.Requests[1].Path)
+	}
 	if len(msgs) != 1 || msgs[0].(M)["flag"] != "flagged" || msgs[0].(M)["received"] != "2026-12-10T15:00:00Z" {
 		t.Fatalf("messages %v", msgs)
 	}
@@ -198,6 +201,7 @@ func TestDeltaMessagesValidation(t *testing.T) {
 		{M{"folder": " "}, "`folder` is required"},
 		{M{"cursor": "https://evil.example.com/v1.0/me/mailFolders/inbox/messages/delta"}, "Invalid cursor: must be"},
 		{M{"cursor": "https://graph.microsoft.com/v1.0/me/sendMail"}, "Invalid cursor: not a messages delta link"},
+		{M{"cursor": "https://graph.microsoft.com/v1.0/groups/g1/messages/delta"}, "Invalid cursor: not a messages delta link"},
 	} {
 		if msg := callErr(t, cs, "delta_messages", c.args); !strings.HasPrefix(msg, c.want) {
 			t.Fatalf("%v: msg %q, want prefix %q", c.args, msg, c.want)
@@ -249,5 +253,21 @@ func TestSentInConversationRequiresID(t *testing.T) {
 	}
 	if len(f.Requests) != 0 {
 		t.Fatal("called Graph")
+	}
+}
+
+// Mid-round, the cursor alone says which mailbox the round is for, so a
+// fill-in GET goes to that mailbox.
+func TestDeltaMessagesFillInUsesCursorMailbox(t *testing.T) {
+	link := "https://graph.microsoft.com/v1.0/users/shared%40example.com/mailFolders('inbox')/messages/delta?$skiptoken=abc"
+	cs, f := newSession(t, func(r graphtest.Request) graphtest.Response {
+		if strings.HasSuffix(r.Path, "/messages/delta") {
+			return jsonOK(M{"@odata.deltaLink": deltaFinal, "value": []any{M{"id": "m1", "isRead": true}}})
+		}
+		return jsonOK(fullDelta("m1"))
+	})
+	callJSON(t, cs, "delta_messages", M{"cursor": link})
+	if got := f.Last().RawPath; got != "/users/shared%40example.com/messages/m1" {
+		t.Fatalf("fill-in GET %s, want the cursor's mailbox", got)
 	}
 }

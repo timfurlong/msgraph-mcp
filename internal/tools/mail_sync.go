@@ -71,7 +71,9 @@ func deltaError(err error, withCursor bool) error {
 
 // deltaCursor checks a cursor is a Graph messages delta link, so a cursor
 // can't send the bearer token elsewhere or turn this tool into a general GET.
-func deltaCursor(cursor string) (string, error) {
+// It also returns the link's mailbox root ("/me" or "/users/{id}", escaped),
+// for requests that go with the round.
+func deltaCursor(cursor string) (root string, err error) {
 	u, err := url.Parse(cursor)
 	if err != nil {
 		return "", graph.Invalid("Invalid cursor: %v", err)
@@ -79,10 +81,21 @@ func deltaCursor(cursor string) (string, error) {
 	if u.Scheme != "https" || u.Hostname() != "graph.microsoft.com" {
 		return "", graph.Invalid("Invalid cursor: must be an @odata.nextLink or @odata.deltaLink from delta_messages (an https://graph.microsoft.com URL)")
 	}
-	if !strings.HasSuffix(strings.ToLower(u.Path), "/messages/delta") && !strings.HasSuffix(strings.ToLower(u.Path), "/messages/microsoft.graph.delta()") {
+	path := u.EscapedPath()
+	lower := strings.ToLower(path)
+	folders := strings.Index(lower, "/mailfolders")
+	if folders < 0 || (!strings.HasSuffix(lower, "/messages/delta") && !strings.HasSuffix(lower, "/messages/microsoft.graph.delta()")) {
 		return "", graph.Invalid("Invalid cursor: not a messages delta link")
 	}
-	return cursor, nil
+	// The path starts with the API version ("/v1.0").
+	root = path[:folders]
+	if slash := strings.Index(root[1:], "/"); slash >= 0 {
+		root = root[slash+1:]
+	}
+	if root != "/me" && !strings.HasPrefix(root, "/users/") {
+		return "", graph.Invalid("Invalid cursor: not a messages delta link")
+	}
+	return root, nil
 }
 
 // deltaItem trims one delta entry. body_type is null because the body isn't
@@ -98,18 +111,20 @@ func registerMailSync(s *mcp.Server, g *graph.Client) {
 		if in.PageSize < 1 || in.PageSize > maxDeltaPageSize {
 			return nil, graph.Invalid("page_size must be an integer in 1..%d (got %d)", maxDeltaPageSize, in.PageSize)
 		}
-		var target string
+		var target, root string
 		var q url.Values
 		if in.Cursor != nil && *in.Cursor != "" {
 			var err error
-			if target, err = deltaCursor(*in.Cursor); err != nil {
+			if root, err = deltaCursor(*in.Cursor); err != nil {
 				return nil, err
 			}
+			target = *in.Cursor
 		} else {
 			if strings.TrimSpace(in.Folder) == "" {
 				return nil, graph.Invalid("`folder` is required")
 			}
-			target = graph.Root(in.Mailbox) + "/mailFolders/" + seg(in.Folder) + "/messages/delta"
+			root = graph.Root(in.Mailbox)
+			target = root + "/mailFolders/" + seg(in.Folder) + "/messages/delta"
 			q = url.Values{"$select": {deltaFields}}
 		}
 		pageSize := "odata.maxpagesize=" + itoa(in.PageSize)
@@ -130,7 +145,7 @@ func registerMailSync(s *mcp.Server, g *graph.Client) {
 				// Graph may describe an update by its changed properties
 				// alone; a trimmed message built from that would read
 				// missing fields as false or empty. Fetch the whole thing.
-				got, err := g.Do(ctx, "GET", messagePath(in.Mailbox, id), url.Values{"$select": {deltaFields}}, nil)
+				got, err := g.Do(ctx, "GET", root+"/messages/"+seg(id), url.Values{"$select": {deltaFields}}, nil)
 				if graph.IsStatus(err, 404) {
 					removed = append(removed, id)
 					continue
