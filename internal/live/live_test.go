@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,4 +146,64 @@ func TestLiveDraftRoundTrip(t *testing.T) {
 		t.Fatal("delete_message")
 	}
 	deleted = true
+}
+
+// TestLiveSync runs a whole delta round on Drafts (a small folder), checks
+// the deltaLink resumes, and checks ids are immutable-format and round-trip
+// through get_message. It reads only and logs no message content.
+func TestLiveSync(t *testing.T) {
+	cs := session(t)
+
+	var cursor any
+	pages := 0
+	for {
+		page := call(t, cs, "delta_messages", map[string]any{"folder": "drafts", "cursor": cursor, "page_size": 10})
+		for _, key := range []string{"messages", "removed", "cursor", "complete"} {
+			if _, ok := page[key]; !ok {
+				t.Fatalf("delta_messages: no %q key", key)
+			}
+		}
+		cursor = page["cursor"]
+		if pages++; page["complete"] == true {
+			break
+		}
+		if pages > 50 {
+			t.Fatal("drafts round did not complete in 50 pages")
+		}
+	}
+	resumed := call(t, cs, "delta_messages", map[string]any{"cursor": cursor, "page_size": 10})
+	if resumed["complete"] != true {
+		t.Fatal("deltaLink did not return a complete page")
+	}
+
+	inbox := call(t, cs, "delta_messages", map[string]any{"folder": "inbox", "page_size": 1})
+	msgs, _ := inbox["messages"].([]any)
+	if len(msgs) == 0 {
+		t.Fatal("inbox delta returned no messages")
+	}
+	m := msgs[0].(map[string]any)
+	id, _ := m["id"].(string)
+	// Immutable ids start with this prefix (Graph's documented example and
+	// every id seen in testing); regular ids start "AAMk".
+	if !strings.HasPrefix(id, "AAkALgAA") {
+		t.Fatalf("id %.8s... is not an immutable id", id)
+	}
+	if got := call(t, cs, "get_message", map[string]any{"message_id": id}); got["id"] != id {
+		t.Fatal("get_message returned a different id")
+	}
+
+	sent := list(t, call(t, cs, "list_messages", map[string]any{"folder_id": "sentitems", "limit": 1}))
+	if len(sent) > 0 {
+		conv, _ := sent[0].(map[string]any)["conversation_id"].(string)
+		out := call(t, cs, "sent_in_conversation", map[string]any{"conversation_id": conv})
+		items, _ := out["items"].([]any)
+		if len(items) == 0 {
+			t.Fatal("sent_in_conversation found nothing for a sent message's conversation")
+		}
+		for _, it := range items {
+			if _, ok := it.(map[string]any)["body"]; !ok {
+				t.Fatal("sent_in_conversation item has no body")
+			}
+		}
+	}
 }

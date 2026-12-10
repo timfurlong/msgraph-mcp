@@ -161,6 +161,8 @@ func TestDeltaMessagesExpiredCursor(t *testing.T) {
 		graphtest.Error(400, "syncStateNotFound", "Sync state not found."),
 		graphtest.Error(400, "resyncRequired", "Resync required. Replace any local cached copies."),
 		graphtest.Error(400, "ErrorInvalidSyncStateData", "The SyncStateData is invalid."),
+		// What Graph answers for a cursor whose token it can't read.
+		graphtest.Error(400, "BadRequest", "Badly formed token."),
 	}
 	for _, resp := range cases {
 		cs, _ := newSession(t, func(graphtest.Request) graphtest.Response { return resp })
@@ -175,6 +177,13 @@ func TestDeltaMessagesExpiredCursor(t *testing.T) {
 	})
 	if msg := callErr(t, cs, "delta_messages", M{"cursor": deltaFinal}); msg != "Graph API 403: ErrorAccessDenied — Access is denied." {
 		t.Fatalf("msg %q", msg)
+	}
+	// A 400 on the first page is about the request, not a cursor.
+	cs, _ = newSession(t, func(graphtest.Request) graphtest.Response {
+		return graphtest.Error(400, "BadRequest", "Badly formed token.")
+	})
+	if msg := callErr(t, cs, "delta_messages", nil); strings.HasPrefix(msg, "delta_expired:") {
+		t.Fatalf("msg %q: no cursor was given", msg)
 	}
 }
 

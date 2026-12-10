@@ -53,13 +53,17 @@ var deltaExpiredCodes = map[string]bool{
 
 // deltaError turns an expired or invalid delta cursor into an error whose text
 // starts with "delta_expired:", so a sync loop can tell it from a transient
-// failure and restart the round. Other errors pass through unchanged.
-func deltaError(err error) error {
+// failure and restart the round. Graph answers a cursor whose token it can't
+// read with 400 BadRequest "Badly formed token." (tested 2026-12-10), so a
+// 400 about the token counts too when a cursor was given. Other errors pass
+// through unchanged.
+func deltaError(err error, withCursor bool) error {
 	var api *graph.APIError
 	if !errors.As(err, &api) {
 		return err
 	}
-	if api.Status == 410 || deltaExpiredCodes[strings.ToLower(api.Code)] {
+	badToken := withCursor && api.Status == 400 && strings.Contains(strings.ToLower(api.Message), "token")
+	if api.Status == 410 || deltaExpiredCodes[strings.ToLower(api.Code)] || badToken {
 		return errors.New("delta_expired: the delta cursor is expired or invalid; start a new round with cursor=null. (" + api.Error() + ")")
 	}
 	return err
@@ -111,7 +115,7 @@ func registerMailSync(s *mcp.Server, g *graph.Client) {
 		pageSize := "odata.maxpagesize=" + itoa(in.PageSize)
 		resp, err := g.DoPrefer(ctx, "GET", target, q, nil, pageSize)
 		if err != nil {
-			return nil, deltaError(err)
+			return nil, deltaError(err, q == nil)
 		}
 
 		messages := []any{}
