@@ -182,7 +182,7 @@
   },
   {
     "name": "list_attachments",
-    "description": "List attachments on a message (metadata only — no content).\n\nEach item has a `kind`: \"file\" (a file's bytes), \"item\" (an attached\nOutlook message, event or contact, such as a forwarded email or a\nwrapped invite) or \"reference\" (a link to a OneDrive/SharePoint file).\ndownload_attachment fetches \"file\" and \"item\" attachments.\n",
+    "description": "List attachments on a message (metadata only — no content).\n\nEach item has a `kind`: \"file\" (a file's bytes), \"item\" (an attached\nOutlook message, event or contact, such as a forwarded email or a\nwrapped invite) or \"reference\" (a link to a OneDrive/SharePoint file).\ndownload_attachment fetches \"file\" and \"item\" attachments.\n\n`content_id` is the attachment's Content-ID without angle brackets, or\nnull when it has none. An HTML body shows an inline image as\n`<img src=\"cid:<content_id>\">`, so match on it to find the attachment\nbehind each image.\n\nReturns:\n    {\"items\": [{id, name, content_type, size_bytes, is_inline, kind,\n    content_id}, ...], \"next_page_token\": None}\n",
     "inputSchema": {
       "properties": {
         "message_id": {

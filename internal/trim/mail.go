@@ -85,7 +85,19 @@ func AttachmentItem(raw M, includeRaw bool) M {
 		"size_bytes":   raw["size"],
 		"is_inline":    truthy(raw["isInline"]),
 		"kind":         AttachmentKind(raw),
+		"content_id":   contentID(raw["contentId"]),
 	}, raw, includeRaw)
+}
+
+// contentID returns an attachment's Content-ID without the angle brackets
+// Graph sometimes keeps, so it matches the `cid:` reference in an HTML
+// body as written. nil when there is none.
+func contentID(v any) any {
+	id := strings.Trim(strings.TrimSpace(str(v)), "<>")
+	if id == "" {
+		return nil
+	}
+	return id
 }
 
 // AttachmentKind names an attachment's Graph type: "file", "item" (an

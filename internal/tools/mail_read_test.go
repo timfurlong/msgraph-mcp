@@ -448,6 +448,22 @@ func TestDownloadFileAttachmentWithoutBytesErrors(t *testing.T) {
 	}
 }
 
+func TestListAttachmentsContentID(t *testing.T) {
+	cs, _ := newSession(t, func(graphtest.Request) graphtest.Response {
+		return jsonOK(M{"value": []any{
+			M{"@odata.type": "#microsoft.graph.fileAttachment", "id": "a1", "name": "image001.png", "contentType": "image/png", "isInline": true, "contentId": "<image001.png@01DB0000.00000000>"},
+			M{"@odata.type": "#microsoft.graph.fileAttachment", "id": "a2", "name": "x.pdf", "contentType": "application/pdf", "isInline": false, "contentId": nil},
+		}})
+	})
+	items := callJSON(t, cs, "list_attachments", M{"message_id": "m1"})["items"].([]any)
+	if got := items[0].(M)["content_id"]; got != "image001.png@01DB0000.00000000" {
+		t.Fatalf("inline content_id %v", got)
+	}
+	if got, has := items[1].(M)["content_id"]; !has || got != nil {
+		t.Fatalf("plain attachment content_id %v (present %v), want null", got, has)
+	}
+}
+
 func TestListAttachmentsKind(t *testing.T) {
 	cs, _ := newSession(t, func(graphtest.Request) graphtest.Response {
 		return jsonOK(M{"value": []any{
