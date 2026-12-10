@@ -3,8 +3,12 @@
 package auth
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -28,6 +32,24 @@ func (NotAuthenticatedError) Error() string { return LoginHint }
 
 // ErrNotAuthenticated is the sentinel for errors.Is.
 var ErrNotAuthenticated error = NotAuthenticatedError{}
+
+// TokenRefreshError is a token refresh that Entra answered with a server
+// error or throttling (HTTP 5xx, 429 or 408, or an OAuth temporarily_unavailable
+// or server_error). It's temporary: the refresh token is still good, so its
+// text deliberately doesn't ask for a new sign-in.
+type TokenRefreshError struct {
+	Status int
+	Err    error
+}
+
+func (e *TokenRefreshError) Error() string {
+	return fmt.Sprintf("Token refresh failed: Microsoft sign-in answered HTTP %d. This is usually temporary; try again shortly.", e.Status)
+}
+
+func (e *TokenRefreshError) Unwrap() error { return e.Err }
+
+// Transient tells the Graph client the call is worth retrying.
+func (e *TokenRefreshError) Transient() bool { return true }
 
 // Source hands out access tokens for the configured scopes.
 type Source struct {
@@ -79,6 +101,9 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 		if isNetworkError(err) {
 			return "", err
 		}
+		if status, ok := transientStatus(err); ok {
+			return "", &TokenRefreshError{Status: status, Err: err}
+		}
 		return "", ErrNotAuthenticated
 	}
 	return res.AccessToken, nil
@@ -94,6 +119,33 @@ func isNetworkError(err error) bool {
 	var urlErr *url.Error
 	var netErr net.Error
 	return errors.As(err, &urlErr) || errors.As(err, &netErr)
+}
+
+// transientStatus reports an Entra reply that says "try later" rather than
+// "this refresh token is no good": 5xx, 429 and 408, plus the OAuth error
+// codes temporarily_unavailable and server_error, which Entra can send with
+// a 400. Anything else (invalid_grant, interaction_required, ...) is a real
+// sign-in failure.
+func transientStatus(err error) (int, bool) {
+	var callErr msalerrors.CallErr
+	if !errors.As(err, &callErr) || callErr.Resp == nil {
+		return 0, false
+	}
+	status := callErr.Resp.StatusCode
+	if status >= 500 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout {
+		return status, true
+	}
+	if callErr.Resp.Body != nil {
+		var body struct {
+			Error string `json:"error"`
+		}
+		raw, _ := io.ReadAll(callErr.Resp.Body)
+		callErr.Resp.Body = io.NopCloser(bytes.NewReader(raw))
+		if json.Unmarshal(raw, &body) == nil && (body.Error == "temporarily_unavailable" || body.Error == "server_error") {
+			return status, true
+		}
+	}
+	return 0, false
 }
 
 // pickAccount chooses the account to act as when the cache holds more than

@@ -38,6 +38,17 @@ one-click POST to the sender when offered, else Graph's mailto unsubscribe.
 Both contact the sender, so call them only when the user asked to
 unsubscribe. Messages with no usable header need a browser.
 
+Message ids are immutable: Graph is asked for them on every request, so a
+message keeps its id when it moves between folders (archive, move).
+
+Syncing a folder: delta_messages returns one page of changes at a time.
+Start with ` + "`cursor`" + `=null, pass each returned ` + "`cursor`" + ` back, and stop when
+` + "`complete`" + ` is true; keep that last cursor to fetch only later changes.
+Messages that left the folder come back as ids in ` + "`removed`" + `. An error
+starting with ` + "`delta_expired:`" + ` means the cursor is no longer valid: start
+over with cursor=null. sent_in_conversation returns what the user sent in
+a thread (Sent Items, with bodies).
+
 Pagination: list/search tools accept ` + "`limit`" + ` (1-100, default 25) and
 ` + "`page_token`" + `. Pass the returned ` + "`next_page_token`" + ` back as ` + "`page_token`" + `
 to fetch the next page.

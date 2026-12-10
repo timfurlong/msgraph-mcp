@@ -45,7 +45,7 @@ func TestBinaryListsTools(t *testing.T) {
 		t.Fatal("no instructions")
 	}
 	tools, err := cs.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 52 {
+	if err != nil || len(tools.Tools) != 54 {
 		t.Fatalf("%d tools, %v", len(tools.Tools), err)
 	}
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "whoami", Arguments: map[string]any{}})

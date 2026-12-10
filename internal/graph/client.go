@@ -90,11 +90,23 @@ func Segment(s string) string {
 	return b.String()
 }
 
+// PreferImmutableID asks Graph for immutable Outlook ids: a message keeps
+// its id when it moves between folders. Graph applies it per request, so
+// every request and every $batch sub-request carries it. Ids in the other
+// (regular) format are still accepted as input.
+const PreferImmutableID = `IdType="ImmutableId"`
+
 // Do sends a request and decodes a JSON object reply. path is relative to
 // BaseURL, or an absolute https://graph.microsoft.com URL (a nextLink) used
 // as-is. A 202/204 or empty reply returns nil, nil.
 func (c *Client) Do(ctx context.Context, method, path string, query url.Values, body any) (map[string]any, error) {
-	raw, err := c.send(ctx, method, path, query, body)
+	return c.DoPrefer(ctx, method, path, query, body)
+}
+
+// DoPrefer is Do with extra preferences (such as odata.maxpagesize=100) sent
+// in the Prefer header alongside PreferImmutableID.
+func (c *Client) DoPrefer(ctx context.Context, method, path string, query url.Values, body any, prefer ...string) (map[string]any, error) {
+	raw, err := c.send(ctx, method, path, query, body, prefer)
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 		return nil, err
 	}
@@ -109,7 +121,7 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 
 // GetBytes fetches raw bytes (a $value endpoint).
 func (c *Client) GetBytes(ctx context.Context, path string) ([]byte, error) {
-	return c.send(ctx, http.MethodGet, path, nil, nil)
+	return c.send(ctx, http.MethodGet, path, nil, nil, nil)
 }
 
 func (c *Client) url(path string, query url.Values) string {
@@ -128,7 +140,22 @@ func (c *Client) url(path string, query url.Values) string {
 	return u
 }
 
-func (c *Client) send(ctx context.Context, method, path string, query url.Values, body any) ([]byte, error) {
+// preferHeader is the Prefer header value: PreferImmutableID first, then any
+// extra preferences.
+func preferHeader(extra []string) string {
+	return strings.Join(append([]string{PreferImmutableID}, extra...), ", ")
+}
+
+// transient is implemented by token-source errors worth retrying, such as a
+// token refresh that Entra answered with a 5xx or 429.
+type transient interface{ Transient() bool }
+
+func isTransient(err error) bool {
+	var t transient
+	return errors.As(err, &t) && t.Transient()
+}
+
+func (c *Client) send(ctx context.Context, method, path string, query url.Values, body any, prefer []string) ([]byte, error) {
 	var payload []byte
 	if body != nil {
 		var err error
@@ -145,7 +172,15 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 	for attempt := 1; ; attempt++ {
 		token, err := c.Tokens.Token(ctx)
 		if err != nil {
-			return nil, err
+			// No request has gone out yet, so a transient token failure is
+			// safe to retry whatever the method.
+			if !isTransient(err) || ctx.Err() != nil || attempt >= attempts {
+				return nil, err
+			}
+			if c.Sleep(ctx, backoff(attempt)) != nil {
+				return nil, err
+			}
+			continue
 		}
 		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
 		if err != nil {
@@ -153,6 +188,7 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Prefer", preferHeader(prefer))
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}

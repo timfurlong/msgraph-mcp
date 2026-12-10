@@ -87,8 +87,9 @@ func TestBatchNoBodyNoContentType(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub := f.Last().Body["requests"].([]any)[0].(map[string]any)
-	if _, has := sub["headers"]; has {
-		t.Fatalf("headers sent without a body: %v", sub)
+	h := sub["headers"].(map[string]any)
+	if _, has := h["Content-Type"]; has || len(h) != 1 {
+		t.Fatalf("headers without a body: %v, want only Prefer", h)
 	}
 	if _, has := sub["body"]; has {
 		t.Fatalf("body sent: %v", sub)
@@ -99,8 +100,43 @@ func TestBatchCallerHeadersMerge(t *testing.T) {
 	c, f := batchFake(t, echoOK)
 	_, _ = c.ExecuteBatch(context.Background(), []graph.BatchRequest{{ID: "a", Method: "POST", URL: "/x", Body: map[string]any{}, Headers: map[string]string{"Prefer": "y"}}})
 	h := f.Last().Body["requests"].([]any)[0].(map[string]any)["headers"].(map[string]any)
-	if h["Prefer"] != "y" || h["Content-Type"] != "application/json" {
+	if h["Prefer"] != `IdType="ImmutableId", y` || h["Content-Type"] != "application/json" {
 		t.Fatalf("headers %v", h)
+	}
+}
+
+// Graph applies Prefer per request, and a $batch POST's own headers don't
+// reach its sub-requests, so each sub-request must ask for immutable ids.
+func TestBatchSubRequestsPreferImmutableIDs(t *testing.T) {
+	c, f := batchFake(t, func(call int, reqs []any) []any {
+		if call == 0 {
+			return []any{
+				map[string]any{"id": "1", "status": 429, "headers": map[string]any{"Retry-After": "1"}},
+				ok("2"),
+			}
+		}
+		return echoOK(call, reqs)
+	})
+	in := []graph.BatchRequest{
+		{ID: "a", Method: "POST", URL: "/me/messages/a/move", Body: map[string]any{"destinationId": "archive"}},
+		{ID: "b", Method: "PATCH", URL: "/me/messages/b", Body: map[string]any{"isRead": true}},
+	}
+	if _, err := c.ExecuteBatch(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Requests) != 2 {
+		t.Fatalf("%d posts, want 2 (one retry)", len(f.Requests))
+	}
+	for i, post := range f.Requests {
+		if got := post.Header.Get("Prefer"); got != `IdType="ImmutableId"` {
+			t.Fatalf("post %d Prefer = %q", i, got)
+		}
+		for _, sub := range post.Body["requests"].([]any) {
+			h := sub.(map[string]any)["headers"].(map[string]any)
+			if h["Prefer"] != `IdType="ImmutableId"` {
+				t.Fatalf("post %d sub-request headers %v", i, h)
+			}
+		}
 	}
 }
 
