@@ -61,6 +61,29 @@ func TestMeReachesTheWire(t *testing.T) {
 	}
 }
 
+func TestEveryRequestPrefersImmutableIDs(t *testing.T) {
+	c, f := graphtest.New(t, func(graphtest.Request) graphtest.Response { return graphtest.Response{JSON: map[string]any{}} })
+	ctx := context.Background()
+	if _, err := c.Do(ctx, "PATCH", "/me/messages/m1", nil, map[string]any{"isRead": true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Last().Header.Get("Prefer"); got != `IdType="ImmutableId"` {
+		t.Fatalf("Do Prefer = %q", got)
+	}
+	if _, err := c.GetBytes(ctx, "/me/messages/m1/$value"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Last().Header.Get("Prefer"); got != `IdType="ImmutableId"` {
+		t.Fatalf("GetBytes Prefer = %q", got)
+	}
+	if _, err := c.DoPrefer(ctx, "GET", "/me/mailFolders/inbox/messages/delta", nil, nil, "odata.maxpagesize=50"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Last().Header.Get("Prefer"); got != `IdType="ImmutableId", odata.maxpagesize=50` {
+		t.Fatalf("DoPrefer Prefer = %q", got)
+	}
+}
+
 func TestBearerHeader(t *testing.T) {
 	c, f := graphtest.New(t, func(graphtest.Request) graphtest.Response { return graphtest.Response{JSON: map[string]any{}} })
 	if _, err := c.Do(context.Background(), "GET", "/me", nil, nil); err != nil {

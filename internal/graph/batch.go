@@ -118,19 +118,24 @@ func (c *Client) ExecuteBatch(ctx context.Context, reqs []BatchRequest) ([]Batch
 	return out, nil
 }
 
+// subRequest builds one $batch entry. Graph doesn't apply the outer POST's
+// Prefer header to sub-requests, so each one carries PreferImmutableID itself
+// (ahead of any Prefer the caller set).
 func subRequest(id string, r BatchRequest) map[string]any {
 	entry := map[string]any{"id": id, "method": r.Method, "url": r.URL}
-	headers := map[string]any{}
+	headers := map[string]any{"Prefer": PreferImmutableID}
 	if r.Body != nil {
 		entry["body"] = r.Body
 		headers["Content-Type"] = "application/json"
 	}
 	for k, v := range r.Headers {
+		if strings.EqualFold(k, "Prefer") {
+			headers["Prefer"] = preferHeader([]string{v})
+			continue
+		}
 		headers[k] = v
 	}
-	if len(headers) > 0 {
-		entry["headers"] = headers
-	}
+	entry["headers"] = headers
 	return entry
 }
 

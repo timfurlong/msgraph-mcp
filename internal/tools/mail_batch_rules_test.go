@@ -59,6 +59,10 @@ func TestBatchTools(t *testing.T) {
 			"summary": M{"total": 2, "succeeded": 1, "failed": 1},
 		})
 		sub := f.Last().Body["requests"].([]any)[0].(map[string]any)
+		// Immutable ids: a moved message keeps the id it was asked about.
+		if h, _ := sub["headers"].(map[string]any); h["Prefer"] != `IdType="ImmutableId"` {
+			t.Fatalf("%s: sub-request headers %v", c.tool, sub["headers"])
+		}
 		if sub["method"] != c.method || sub["url"] != "/users/a+b@example.com/messages/m1"+c.suffix {
 			t.Fatalf("%s: %v", c.tool, sub)
 		}
