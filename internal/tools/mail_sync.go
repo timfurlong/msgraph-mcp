@@ -159,8 +159,8 @@ func registerMailSync(s *mcp.Server, g *graph.Client) {
 		if strings.TrimSpace(in.ConversationID) == "" {
 			return nil, graph.Invalid("`conversation_id` is required")
 		}
-		// Graph refuses $orderby next to a conversationId filter (the filter
-		// would have to name the sort property first), so sort here instead.
+		// A thread's sent mail is small, so fetch all of it (up to the cap)
+		// and sort here by sent time, newest first.
 		q := url.Values{
 			"$filter": {"conversationId eq '" + strings.ReplaceAll(in.ConversationID, "'", "''") + "'"},
 			"$top":    {"50"},
