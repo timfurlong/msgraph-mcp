@@ -1,0 +1,199 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"sort"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/timfurlong/msgraph-mcp/internal/graph"
+	"github.com/timfurlong/msgraph-mcp/internal/trim"
+)
+
+// deltaFields is what delta_messages asks Graph for: every field the trimmed
+// message carries except the body, whose size would swamp a sync page. Its
+// absence means body_type isn't known, so delta items report it as null.
+const deltaFields = "id,subject,from,sender,toRecipients,ccRecipients,receivedDateTime," +
+	"sentDateTime,bodyPreview,isRead,isDraft,hasAttachments,importance,flag,categories," +
+	"conversationId,webLink,parentFolderId,inferenceClassification"
+
+// fullDeltaKey is a property Graph returns on a message's full delta
+// representation. An entry without it is a partial update, which
+// delta_messages fills in with a GET.
+const fullDeltaKey = "receivedDateTime"
+
+const (
+	maxDeltaPageSize      = 1000
+	maxSentInConversation = 200
+)
+
+type deltaMessagesIn struct {
+	Folder   string  `json:"folder"`
+	Cursor   *string `json:"cursor"`
+	PageSize int     `json:"page_size"`
+	Mailbox  *string `json:"mailbox"`
+}
+
+type sentInConversationIn struct {
+	ConversationID string  `json:"conversation_id"`
+	Mailbox        *string `json:"mailbox"`
+}
+
+// deltaExpiredCodes are the Graph error codes meaning a delta cursor can't be
+// resumed and the caller has to start a new round. Compared case-insensitively.
+var deltaExpiredCodes = map[string]bool{
+	"syncstatenotfound":         true,
+	"resyncrequired":            true,
+	"syncstateinvalid":          true,
+	"errorinvalidsyncstatedata": true,
+}
+
+// deltaError turns an expired or invalid delta cursor into an error whose text
+// starts with "delta_expired:", so a sync loop can tell it from a transient
+// failure and restart the round. Other errors pass through unchanged.
+func deltaError(err error) error {
+	var api *graph.APIError
+	if !errors.As(err, &api) {
+		return err
+	}
+	if api.Status == 410 || deltaExpiredCodes[strings.ToLower(api.Code)] {
+		return errors.New("delta_expired: the delta cursor is expired or invalid; start a new round with cursor=null. (" + api.Error() + ")")
+	}
+	return err
+}
+
+// deltaCursor checks a cursor is a Graph messages delta link, so a cursor
+// can't send the bearer token elsewhere or turn this tool into a general GET.
+func deltaCursor(cursor string) (string, error) {
+	u, err := url.Parse(cursor)
+	if err != nil {
+		return "", graph.Invalid("Invalid cursor: %v", err)
+	}
+	if u.Scheme != "https" || u.Hostname() != "graph.microsoft.com" {
+		return "", graph.Invalid("Invalid cursor: must be an @odata.nextLink or @odata.deltaLink from delta_messages (an https://graph.microsoft.com URL)")
+	}
+	if !strings.HasSuffix(strings.ToLower(u.Path), "/messages/delta") && !strings.HasSuffix(strings.ToLower(u.Path), "/messages/microsoft.graph.delta()") {
+		return "", graph.Invalid("Invalid cursor: not a messages delta link")
+	}
+	return cursor, nil
+}
+
+// deltaItem trims one delta entry. body_type is null because the body isn't
+// selected.
+func deltaItem(m M) M {
+	t := trim.Message(m, false, false)
+	t["body_type"] = nil
+	return t
+}
+
+func registerMailSync(s *mcp.Server, g *graph.Client) {
+	add(s, "delta_messages", func(ctx context.Context, in deltaMessagesIn) (any, error) {
+		if in.PageSize < 1 || in.PageSize > maxDeltaPageSize {
+			return nil, graph.Invalid("page_size must be an integer in 1..%d (got %d)", maxDeltaPageSize, in.PageSize)
+		}
+		var target string
+		var q url.Values
+		if in.Cursor != nil && *in.Cursor != "" {
+			var err error
+			if target, err = deltaCursor(*in.Cursor); err != nil {
+				return nil, err
+			}
+		} else {
+			if strings.TrimSpace(in.Folder) == "" {
+				return nil, graph.Invalid("`folder` is required")
+			}
+			target = graph.Root(in.Mailbox) + "/mailFolders/" + seg(in.Folder) + "/messages/delta"
+			q = url.Values{"$select": {deltaFields}}
+		}
+		pageSize := "odata.maxpagesize=" + itoa(in.PageSize)
+		resp, err := g.DoPrefer(ctx, "GET", target, q, nil, pageSize)
+		if err != nil {
+			return nil, deltaError(err)
+		}
+
+		messages := []any{}
+		removed := []any{}
+		for _, m := range items(resp) {
+			id, _ := m["id"].(string)
+			if _, gone := m["@removed"]; gone {
+				removed = append(removed, id)
+				continue
+			}
+			if _, full := m[fullDeltaKey]; !full && id != "" {
+				// Graph may describe an update by its changed properties
+				// alone; a trimmed message built from that would read
+				// missing fields as false or empty. Fetch the whole thing.
+				got, err := g.Do(ctx, "GET", messagePath(in.Mailbox, id), url.Values{"$select": {deltaFields}}, nil)
+				if graph.IsStatus(err, 404) {
+					removed = append(removed, id)
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				m = got
+			}
+			messages = append(messages, deltaItem(m))
+		}
+
+		cursor, _ := resp["@odata.nextLink"].(string)
+		complete := false
+		if cursor == "" {
+			cursor, _ = resp["@odata.deltaLink"].(string)
+			complete = cursor != ""
+		}
+		if cursor == "" {
+			return nil, &graph.APIError{Status: 200, Code: "InvalidResponse", Message: "delta reply had neither @odata.nextLink nor @odata.deltaLink"}
+		}
+		return M{"messages": messages, "removed": removed, "cursor": cursor, "complete": complete}, nil
+	})
+
+	add(s, "sent_in_conversation", func(ctx context.Context, in sentInConversationIn) (any, error) {
+		if strings.TrimSpace(in.ConversationID) == "" {
+			return nil, graph.Invalid("`conversation_id` is required")
+		}
+		// Graph refuses $orderby next to a conversationId filter (the filter
+		// would have to name the sort property first), so sort here instead.
+		q := url.Values{
+			"$filter": {"conversationId eq '" + strings.ReplaceAll(in.ConversationID, "'", "''") + "'"},
+			"$top":    {"50"},
+		}
+		path := graph.Root(in.Mailbox) + "/mailFolders/sentitems/messages"
+		var all []M
+		for {
+			resp, err := g.Do(ctx, "GET", path, q, nil)
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, items(resp)...)
+			link, _ := resp["@odata.nextLink"].(string)
+			if link == "" || len(all) >= maxSentInConversation {
+				break
+			}
+			// The nextLink carries the filter itself.
+			path, q = link, nil
+		}
+		sort.SliceStable(all, func(i, j int) bool { return sentTime(all[i]) > sentTime(all[j]) })
+		if len(all) > maxSentInConversation {
+			all = all[:maxSentInConversation]
+		}
+		out := []any{}
+		for _, m := range all {
+			out = append(out, trim.Message(m, true, false))
+		}
+		return M{"items": out}, nil
+	})
+}
+
+// sentTime is a message's sent time (else received time) as an ISO 8601 UTC
+// string, which sorts lexically.
+func sentTime(m M) string {
+	if s, _ := m["sentDateTime"].(string); s != "" {
+		return s
+	}
+	s, _ := m["receivedDateTime"].(string)
+	return s
+}

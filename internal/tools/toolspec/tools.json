@@ -266,6 +266,79 @@
     }
   },
   {
+    "name": "delta_messages",
+    "description": "Sync a mail folder with Graph delta queries, one page per call.\n\nStart a round with cursor=null. Each call returns one page of changes and a\ncursor: pass it back to get the next page. While `complete` is false the\ncursor is the round's @odata.nextLink; when `complete` is true the round has\ncaught up and the cursor is its @odata.deltaLink. Store that and pass it\nlater to get only what changed since. Message ids are immutable: a message\nkeeps its id when it moves between folders.\n\nA message that left the folder (moved, archived or deleted) comes back as\nits id in `removed`. An added or changed message comes back whole in\n`messages`. The same message can appear more than once in a round.\n\nArgs:\n    folder: Folder id or well-known name (inbox, archive, sentitems, ...).\n        Used only when cursor is null. Default: inbox.\n    cursor: null to start a round, else the `cursor` from a previous call.\n    page_size: Most messages per page, 1-1000 (Graph may return fewer).\n        Default 100.\n    mailbox: Optional mailbox (email or user ID). Used only when cursor is\n        null. Default: signed-in user.\n\nReturns:\n    {\"messages\": [trimmed_message, ...], \"removed\": [id, ...],\n     \"cursor\": str, \"complete\": bool}\n    Messages carry the trimmed fields without the body, so `body_type` is\n    null; use get_message(include_body=true) for the body.\n\nErrors:\n    A cursor Graph no longer accepts (expired or invalid) is an error whose\n    text starts with `delta_expired:`. Start a new round with cursor=null.\n",
+    "inputSchema": {
+      "properties": {
+        "folder": {
+          "default": "inbox",
+          "title": "Folder",
+          "type": "string"
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cursor"
+        },
+        "page_size": {
+          "default": 100,
+          "title": "Page Size",
+          "type": "integer"
+        },
+        "mailbox": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mailbox"
+        }
+      },
+      "title": "_delta_messagesArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "sent_in_conversation",
+    "description": "List the messages in Sent Items that belong to a conversation, with bodies.\n\nUse it to see what the signed-in user already wrote in a thread (for\nexample before drafting a reply). Pass the `conversation_id` of any message\nin the thread.\n\nArgs:\n    conversation_id: The conversation_id of a message.\n    mailbox: Optional mailbox (email or user ID). Default: signed-in user.\n\nReturns:\n    {\"items\": [trimmed_message with \"body\", ...]}, newest first, at most 200.\n",
+    "inputSchema": {
+      "properties": {
+        "conversation_id": {
+          "title": "Conversation Id",
+          "type": "string"
+        },
+        "mailbox": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mailbox"
+        }
+      },
+      "required": [
+        "conversation_id"
+      ],
+      "title": "_sent_in_conversationArguments",
+      "type": "object"
+    }
+  },
+  {
     "name": "send_message",
     "description": "Send a new message immediately.\n\nArgs:\n    to: List of recipient email addresses (required, non-empty).\n    subject: Subject line.\n    body: Message body.\n    body_type: \"text\" or \"html\". Default \"text\".\n    cc: Optional CC list.\n    bcc: Optional BCC list.\n    attachments: Optional list of {name, content_b64, content_type}.\n        Total raw size must be <= 3 MB.\n    save_to_sent_items: Default True.\n    mailbox: Optional mailbox (defaults to signed-in user).\n\nReturns:\n    {\"status\": \"sent\"}\n",
     "inputSchema": {

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -278,5 +280,92 @@ func TestPickAccountIsDeterministic(t *testing.T) {
 		if got := pickAccount([]public.Account{accts[i%3], accts[(i+1)%3], accts[(i+2)%3]}, ""); got.HomeAccountID != "aaa.t" {
 			t.Fatalf("got %s, want aaa.t whatever the order", got.HomeAccountID)
 		}
+	}
+}
+
+// entra answers MSAL's authority discovery calls and replies to the token
+// endpoint with the given status and body, counting token calls.
+type entra struct {
+	status int
+	body   string
+	calls  int
+}
+
+func (e *entra) Do(r *http.Request) (*http.Response, error) {
+	reply := func(status int, body string) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: status,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    r,
+		}, nil
+	}
+	switch {
+	case strings.Contains(r.URL.Path, "discovery/instance"):
+		return reply(200, `{"tenant_discovery_endpoint": "https://login.microsoftonline.com/utid/v2.0/.well-known/openid-configuration",
+			"metadata": [{"preferred_network": "login.microsoftonline.com", "preferred_cache": "login.windows.net",
+			"aliases": ["login.microsoftonline.com", "login.windows.net", "login.microsoft.com", "sts.windows.net"]}]}`)
+	case strings.HasSuffix(r.URL.Path, "openid-configuration"):
+		return reply(200, `{"authorization_endpoint": "https://login.microsoftonline.com/utid/oauth2/v2.0/authorize",
+			"token_endpoint": "https://login.microsoftonline.com/utid/oauth2/v2.0/token",
+			"issuer": "https://login.microsoftonline.com/utid/v2.0"}`)
+	case strings.HasSuffix(r.URL.Path, "/token"):
+		e.calls++
+		return reply(e.status, e.body)
+	}
+	return reply(404, `{}`)
+}
+func (e *entra) CloseIdleConnections() {}
+
+func TestTokenRefreshFailures(t *testing.T) {
+	cases := []struct {
+		name      string
+		status    int
+		body      string
+		transient bool
+	}{
+		{"503", 503, `{"error": "temporarily_unavailable"}`, true},
+		{"500 empty", 500, ``, true},
+		{"429", 429, `{"error": "too_many_requests"}`, true},
+		{"400 temporarily_unavailable", 400, `{"error": "temporarily_unavailable", "error_description": "AADSTS90033"}`, true},
+		{"400 invalid_grant", 400, `{"error": "invalid_grant", "error_description": "AADSTS70008: The refresh token has expired"}`, false},
+		{"401 invalid_client", 401, `{"error": "invalid_client"}`, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "token_cache.bin")
+			if err := os.WriteFile(path, []byte(oneAccount), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.Config{ClientID: "00000000-0000-0000-0000-000000000000", TenantID: "utid", CachePath: path}
+			fake := &entra{status: c.status, body: c.body}
+			src, err := newSource(cfg, fake)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = src.Token(context.Background())
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if fake.calls == 0 {
+				t.Fatalf("token endpoint never called; err = %v", err)
+			}
+			var refreshErr *TokenRefreshError
+			if !c.transient {
+				if !errors.Is(err, ErrNotAuthenticated) || err.Error() != LoginHint {
+					t.Fatalf("err = %v, want the login hint", err)
+				}
+				return
+			}
+			if !errors.As(err, &refreshErr) || refreshErr.Status != c.status {
+				t.Fatalf("err = %#v, want a TokenRefreshError with status %d", err, c.status)
+			}
+			if errors.Is(err, ErrNotAuthenticated) || strings.Contains(err.Error(), "Not authenticated") {
+				t.Fatalf("transient failure reads as a sign-in problem: %v", err)
+			}
+			if !refreshErr.Transient() {
+				t.Fatal("not marked transient")
+			}
+		})
 	}
 }
