@@ -171,7 +171,23 @@ func TestFolder(t *testing.T) {
 
 func TestAttachmentItem(t *testing.T) {
 	equalJSON(t, AttachmentItem(parse(t, `{"@odata.type":"#microsoft.graph.fileAttachment","id":"a1","name":"doc.pdf","contentType":"application/pdf","size":12345,"isInline":false}`), false),
-		`{"id":"a1","name":"doc.pdf","content_type":"application/pdf","size_bytes":12345,"is_inline":false,"kind":"file"}`)
+		`{"id":"a1","name":"doc.pdf","content_type":"application/pdf","size_bytes":12345,"is_inline":false,"kind":"file","content_id":null}`)
+}
+
+func TestAttachmentItemContentID(t *testing.T) {
+	for _, tc := range []struct{ name, raw, want string }{
+		{"bracketed", `{"contentId":"<image001.png@01DB0000.00000000>"}`, `"image001.png@01DB0000.00000000"`},
+		{"bare", `{"contentId":"logo@example.com"}`, `"logo@example.com"`},
+		{"padded", `{"contentId":"  <logo@example.com> "}`, `"logo@example.com"`},
+		{"missing", `{}`, `null`},
+		{"null", `{"contentId":null}`, `null`},
+		{"empty", `{"contentId":""}`, `null`},
+		{"only brackets", `{"contentId":"<>"}`, `null`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			field(t, AttachmentItem(parse(t, tc.raw), false), "content_id", tc.want)
+		})
+	}
 }
 
 func TestAttachedItemMessage(t *testing.T) {
