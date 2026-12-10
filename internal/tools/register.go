@@ -1,4 +1,4 @@
-// Package tools registers the 50 Microsoft Graph tools. Each tool's name,
+// Package tools registers the 52 Microsoft Graph tools. Each tool's name,
 // description and input schema come from the toolspec snapshot, so clients
 // see exactly what the Python server exposed.
 package tools
@@ -20,6 +20,7 @@ func Register(s *mcp.Server, g *graph.Client) {
 	registerMailFolders(s, g)
 	registerMailActions(s, g)
 	registerMailBatch(s, g)
+	registerMailUnsubscribe(s, g)
 	registerMailRules(s, g)
 	registerCalendar(s, g)
 	registerTeams(s, g)

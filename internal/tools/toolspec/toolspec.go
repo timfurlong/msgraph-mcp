@@ -1,7 +1,7 @@
 // Package toolspec holds the name, description and input schema of every
-// tool, as a snapshot of the Python server's tools/list (v0.5.4) with two
-// deliberate edits. Registering from it keeps the Go tools' schemas identical
-// to what clients already know.
+// tool. It began as a snapshot of the Python server's tools/list (v0.5.4),
+// so the Go tools' schemas match what clients already knew; tools added or
+// changed since are edited in tools.json directly.
 package toolspec
 
 import (

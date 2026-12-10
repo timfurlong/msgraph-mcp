@@ -6,10 +6,10 @@ import (
 	"testing"
 )
 
-func TestSnapshotHas50Tools(t *testing.T) {
+func TestSnapshotHas52Tools(t *testing.T) {
 	all := All()
-	if len(all) != 50 {
-		t.Fatalf("got %d tools, want 50", len(all))
+	if len(all) != 52 {
+		t.Fatalf("got %d tools, want 52", len(all))
 	}
 	if all[0].Name != "whoami" {
 		t.Fatalf("first tool = %q, want whoami", all[0].Name)

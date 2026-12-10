@@ -25,7 +25,8 @@ claude mcp add msgraph -- ~/.local/bin/msgraph-mcp
 - `internal/auth`: MSAL Go sign-in and the shared token cache file.
 - `internal/graph`: a small Graph client over `net/http` (errors, retry, page tokens, `$batch`), plus `internal/graphtest`, an HTTP-level fake of Graph for tests.
 - `internal/trim`: reshapes Graph JSON into the trimmed objects the tools return.
-- `internal/tools`: the 50 tools. Their names, descriptions and input schemas live in `internal/tools/toolspec/tools.json`; edit a tool's description or arguments there.
+- `internal/unsub`: parses `List-Unsubscribe` headers and sends RFC 8058 one-click unsubscribe requests.
+- `internal/tools`: the 52 tools. Their names, descriptions and input schemas live in `internal/tools/toolspec/tools.json`; edit a tool's description or arguments there.
 
 ## Checks
 

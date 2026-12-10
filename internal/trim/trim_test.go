@@ -396,3 +396,24 @@ func TestTeamAndChannel(t *testing.T) {
 func TestHostedContentDownload(t *testing.T) {
 	equalJSON(t, HostedDownload(M{"contentType": "image/png", "size": 4, "contentBytes": "AAECAw=="}, false), `{"content_type":"image/png","size_bytes":4,"content_base64":"AAECAw=="}`)
 }
+
+func TestUnsubscribe(t *testing.T) {
+	headers := parse(t, `{"h": [
+		{"name": "List-Unsubscribe", "value": "<mailto:u@example.com?subject=unsubscribe>, <https://example.com/u?id=1>"},
+		{"name": "List-Unsubscribe-Post", "value": "List-Unsubscribe=One-Click"}
+	]}`)["h"]
+	got, ok := Unsubscribe(headers).(M)
+	if !ok {
+		t.Fatalf("got %v", Unsubscribe(headers))
+	}
+	equalJSON(t, got, `{"one_click": true, "mailto": ["mailto:u@example.com?subject=unsubscribe"], "urls": ["https://example.com/u?id=1"]}`)
+
+	webOnly := parse(t, `{"h": [{"name": "list-unsubscribe", "value": "<https://example.com/u>"}]}`)["h"]
+	equalJSON(t, Unsubscribe(webOnly).(M), `{"one_click": false, "mailto": [], "urls": ["https://example.com/u"]}`)
+
+	for _, none := range []any{nil, []any{}, parse(t, `{"h": [{"name": "Subject", "value": "hi"}]}`)["h"]} {
+		if got := Unsubscribe(none); got != nil {
+			t.Fatalf("%v: got %v", none, got)
+		}
+	}
+}
