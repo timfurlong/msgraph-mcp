@@ -214,7 +214,7 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 			return data, nil
 		}
 		lastErr = apiError(resp.StatusCode, data)
-		if !retryable(resp.StatusCode) || attempt >= attempts {
+		if !retryable(method, resp.StatusCode) || attempt >= attempts {
 			return nil, lastErr
 		}
 		wait, ok := retryAfter(resp.Header.Get("Retry-After"))
@@ -227,8 +227,19 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 	}
 }
 
-func retryable(status int) bool {
-	return status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+// retryable reports whether a request Graph answered with status is safe to
+// send again. A 429 means Graph throttled it without acting, so any method
+// is resent. After a 503 or 504 Graph may already have acted (a gateway
+// timeout can come after the mail went out or the invite was answered), so,
+// as with a lost reply, only a GET is.
+func retryable(method string, status int) bool {
+	switch status {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return method == http.MethodGet
+	}
+	return false
 }
 
 // backoff is 1s, 2s, 4s, ... capped at maxBackoff.

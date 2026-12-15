@@ -75,6 +75,7 @@ func TestGetMessageMeetingRequest(t *testing.T) {
 		"location":        "Room 4",
 		"response_status": "notResponded",
 		"is_cancelled":    false,
+		"is_recurring":    false,
 	})
 	if _, ok := got["body"]; ok {
 		t.Fatal("body without include_body")
@@ -112,6 +113,7 @@ func TestGetMessageMeetingCancelled(t *testing.T) {
 		"location":        "Room 4",
 		"response_status": "accepted",
 		"is_cancelled":    true,
+		"is_recurring":    false,
 	})
 }
 
@@ -148,6 +150,7 @@ func TestGetMessageMeetingAllDay(t *testing.T) {
 		"location":        nil,
 		"response_status": "notResponded",
 		"is_cancelled":    false,
+		"is_recurring":    false,
 	})
 }
 
@@ -182,6 +185,7 @@ func TestGetMessageMeetingNoLinkedEvent(t *testing.T) {
 				"location":        "Room 4",
 				"response_status": nil,
 				"is_cancelled":    false,
+				"is_recurring":    false,
 			})
 		})
 	}
@@ -272,5 +276,40 @@ func TestDeltaMessagesFillsMeetingTypeFromOldCursor(t *testing.T) {
 	msgs := got["messages"].([]any)
 	if msgs[0].(M)["meeting_message_type"] != "meetingAccepted" || msgs[1].(M)["meeting_message_type"] != nil {
 		t.Fatalf("messages %v", msgs)
+	}
+}
+
+// For a series master, Graph's start and end are the first occurrence's, so
+// is_recurring tells a client not to read them as the meeting being over.
+func TestGetMessageMeetingSeriesMaster(t *testing.T) {
+	msg := meetingRequest()
+	ev := msg["event"].(M)
+	ev["type"] = "seriesMaster"
+	ev["start"] = M{"dateTime": "2026-01-06T17:00:00.0000000", "timeZone": "UTC"}
+	ev["end"] = M{"dateTime": "2026-01-06T17:30:00.0000000", "timeZone": "UTC"}
+	cs, _ := newSession(t, getMessageReturning(msg))
+	got := callJSON(t, cs, "get_message", M{"message_id": "inv1"})
+	eq(t, "meeting", got["meeting"], M{
+		"event_id":        "ev1",
+		"start":           "2026-01-06T17:00:00Z",
+		"end":             "2026-01-06T17:30:00Z",
+		"is_all_day":      false,
+		"location":        "Room 4",
+		"response_status": "notResponded",
+		"is_cancelled":    false,
+		"is_recurring":    true,
+	})
+}
+
+// Only a series master counts: an occurrence or exception is one meeting.
+func TestGetMessageMeetingNotRecurring(t *testing.T) {
+	for _, typ := range []any{"singleInstance", "occurrence", "exception", nil} {
+		msg := meetingRequest()
+		msg["event"].(M)["type"] = typ
+		cs, _ := newSession(t, getMessageReturning(msg))
+		got := callJSON(t, cs, "get_message", M{"message_id": "inv1"})
+		if v, ok := got["meeting"].(M)["is_recurring"]; !ok || v != false {
+			t.Fatalf("type %v: is_recurring %v (present %v)", typ, v, ok)
+		}
 	}
 }

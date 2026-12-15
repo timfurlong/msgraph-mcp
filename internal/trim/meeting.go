@@ -38,10 +38,14 @@ func MeetingMessageType(raw M) any {
 
 // Meeting summarizes an event message read with
 // $expand=microsoft.graph.eventMessage/event: the linked calendar event's
-// id, time, place, the user's answer and whether it's cancelled. It's nil
-// for ordinary mail. Without a linked event (Exchange hasn't processed the
-// invite yet, or the event is gone), event_id and response_status are nil
-// and the time and place come from the message's own fields.
+// id, time, place, the user's answer, whether it's cancelled and whether
+// it's a recurring series. It's nil for ordinary mail. Without a linked
+// event (Exchange hasn't processed the invite yet, or the event is gone),
+// event_id and response_status are nil, is_recurring is false, and the
+// time and place come from the message's own fields.
+//
+// For a series master, Graph's start and end are the first occurrence's,
+// which can be long past for an ongoing series: is_recurring says so.
 func Meeting(raw M) any {
 	if !IsEventMessage(raw) {
 		return nil
@@ -62,6 +66,7 @@ func Meeting(raw M) any {
 			"location":        placeName(ev["location"]),
 			"response_status": response,
 			"is_cancelled":    cancelled || truthy(ev["isCancelled"]),
+			"is_recurring":    str(ev["type"]) == "seriesMaster",
 		}
 	}
 	allDay := truthy(raw["isAllDay"])
@@ -73,6 +78,7 @@ func Meeting(raw M) any {
 		"location":        placeName(raw["location"]),
 		"response_status": nil,
 		"is_cancelled":    cancelled,
+		"is_recurring":    false,
 	}
 }
 

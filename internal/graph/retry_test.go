@@ -98,3 +98,58 @@ func TestPermanentTokenErrorNotRetried(t *testing.T) {
 		t.Fatalf("%d requests, %d sleeps; want none", len(f.Requests), len(f.Sleeps))
 	}
 }
+
+// Graph may already have acted on a request it answered 503 or 504 (a
+// gateway timeout can come after the mail went out), so only a GET is
+// resent. A 429 means Graph throttled the request without acting on it.
+func TestServerErrorNotRetriedForWrites(t *testing.T) {
+	for _, method := range []string{"POST", "PATCH", "DELETE"} {
+		for _, status := range []int{http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
+			c, f := graphtest.New(t, func(graphtest.Request) graphtest.Response {
+				return graphtest.Response{Status: status, Header: map[string]string{"Retry-After": "1"}}
+			})
+			_, err := c.Do(context.Background(), method, "/me/events/ev1/accept", nil, map[string]any{"sendResponse": true})
+			var api *graph.APIError
+			if !errors.As(err, &api) || api.Status != status {
+				t.Fatalf("%s %d: err = %v", method, status, err)
+			}
+			if len(f.Requests) != 1 || len(f.Sleeps) != 0 {
+				t.Fatalf("%s %d: sent %d times, slept %v; want once, no sleep", method, status, len(f.Requests), f.Sleeps)
+			}
+		}
+	}
+}
+
+func TestThrottledWriteRetried(t *testing.T) {
+	calls := 0
+	c, f := graphtest.New(t, func(graphtest.Request) graphtest.Response {
+		calls++
+		if calls == 1 {
+			return graphtest.Response{Status: http.StatusTooManyRequests, Header: map[string]string{"Retry-After": "3"}}
+		}
+		return graphtest.Response{Status: http.StatusAccepted}
+	})
+	if _, err := c.Do(context.Background(), "POST", "/me/events/ev1/accept", nil, map[string]any{"sendResponse": true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Requests) != 2 || len(f.Sleeps) != 1 || f.Sleeps[0] != 3*time.Second {
+		t.Fatalf("requests %d, sleeps %v", len(f.Requests), f.Sleeps)
+	}
+}
+
+func TestServerErrorRetriedForGET(t *testing.T) {
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
+		calls := 0
+		c, f := graphtest.New(t, func(graphtest.Request) graphtest.Response {
+			calls++
+			if calls == 1 {
+				return graphtest.Response{Status: status}
+			}
+			return graphtest.Response{JSON: map[string]any{"ok": true}}
+		})
+		got, err := c.Do(context.Background(), "GET", "/me", nil, nil)
+		if err != nil || got["ok"] != true || len(f.Requests) != 2 {
+			t.Fatalf("%d: got %v, %v after %d requests", status, got, err, len(f.Requests))
+		}
+	}
+}
