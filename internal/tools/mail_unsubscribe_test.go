@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/timfurlong/msgraph-mcp/internal/graphtest"
+	"github.com/timfurlong/msgraph-mcp/internal/trim"
 )
 
 // hdrs builds Graph internetMessageHeaders from name/value pairs.
@@ -151,7 +152,7 @@ func TestListMessagesIncludeUnsubscribe(t *testing.T) {
 	})
 	got := callJSON(t, cs, "list_messages", M{"include_unsubscribe": true, "unread_only": true})
 	q := f.Last().Query
-	if q.Get("$select") != messageFields+",internetMessageHeaders" || q.Get("$filter") == "" || q.Get("$top") != "25" {
+	if q.Get("$select") != messageFields+",internetMessageHeaders,"+trim.MeetingTypeField || q.Get("$filter") == "" || q.Get("$top") != "25" {
 		t.Fatalf("query %v", q)
 	}
 	items := got["items"].([]any)
@@ -176,7 +177,7 @@ func TestSearchMessagesIncludeUnsubscribe(t *testing.T) {
 	cs, f := newSession(t, oneMessage)
 	got := callJSON(t, cs, "search_messages", M{"query": "unsubscribe", "include_unsubscribe": true})
 	q := f.Last().Query
-	if q.Get("$select") != messageFields+",internetMessageHeaders" || q.Get("$search") != `"unsubscribe"` {
+	if q.Get("$select") != messageFields+",internetMessageHeaders,"+trim.MeetingTypeField || q.Get("$search") != `"unsubscribe"` {
 		t.Fatalf("query %v", q)
 	}
 	if v, ok := got["items"].([]any)[0].(M)["unsubscribe"]; !ok || v != nil {

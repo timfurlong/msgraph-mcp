@@ -16,9 +16,11 @@ import (
 // deltaFields is what delta_messages asks Graph for: every field the trimmed
 // message carries except the body, whose size would swamp a sync page. Its
 // absence means body_type isn't known, so delta items report it as null.
+// meetingMessageType is named through the eventMessage cast, which Graph's
+// delta accepts (tested 2026-12-14).
 const deltaFields = "id,subject,from,sender,toRecipients,ccRecipients,receivedDateTime," +
 	"sentDateTime,bodyPreview,isRead,isDraft,hasAttachments,importance,flag,categories," +
-	"conversationId,webLink,parentFolderId,inferenceClassification"
+	"conversationId,webLink,parentFolderId,inferenceClassification," + trim.MeetingTypeField
 
 // fullDeltaKey is a property Graph returns on a message's full delta
 // representation. An entry without it is a partial update, which
@@ -98,6 +100,17 @@ func deltaCursor(cursor string) (root string, err error) {
 	return root, nil
 }
 
+// needsFetch reports whether a delta entry lacks fields delta_messages
+// returns: a partial update, or an event message without meetingMessageType
+// (a cursor started before 0.10.0 keeps that round's older $select).
+func needsFetch(m M) bool {
+	if _, full := m[fullDeltaKey]; !full {
+		return true
+	}
+	_, typed := m["meetingMessageType"]
+	return trim.IsEventMessage(m) && !typed
+}
+
 // deltaItem trims one delta entry. body_type is null because the body isn't
 // selected.
 func deltaItem(m M) M {
@@ -141,7 +154,7 @@ func registerMailSync(s *mcp.Server, g *graph.Client) {
 				removed = append(removed, id)
 				continue
 			}
-			if _, full := m[fullDeltaKey]; !full && id != "" {
+			if needsFetch(m) && id != "" {
 				// Graph may describe an update by its changed properties
 				// alone; a trimmed message built from that would read
 				// missing fields as false or empty. Fetch the whole thing.

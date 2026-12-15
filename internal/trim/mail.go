@@ -33,6 +33,7 @@ func Message(raw M, includeBody, includeRaw bool) M {
 		"web_link":                 raw["webLink"],
 		"parent_folder_id":         raw["parentFolderId"],
 		"inference_classification": raw["inferenceClassification"],
+		"meeting_message_type":     MeetingMessageType(raw),
 	}
 	if includeBody {
 		t["body"] = body["content"]
