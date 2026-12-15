@@ -433,3 +433,59 @@ func TestUnsubscribe(t *testing.T) {
 		}
 	}
 }
+
+func TestMeetingMessageType(t *testing.T) {
+	for _, c := range []struct {
+		raw  M
+		want any
+	}{
+		{M{"@odata.type": "#microsoft.graph.eventMessageResponse", "meetingMessageType": "meetingTenativelyAccepted"}, "meetingTenativelyAccepted"},
+		{M{"@odata.type": "#microsoft.graph.eventMessage", "meetingMessageType": "meetingCancelled"}, "meetingCancelled"},
+		// Without the property, a request is still a meetingRequest.
+		{M{"@odata.type": "#microsoft.graph.eventMessageRequest"}, "meetingRequest"},
+		{M{"@odata.type": "#microsoft.graph.eventMessage"}, nil},
+		{M{"@odata.type": "#microsoft.graph.message"}, nil},
+		{M{}, nil},
+	} {
+		if got := MeetingMessageType(c.raw); got != c.want {
+			t.Fatalf("MeetingMessageType(%v) = %v, want %v", c.raw, got, c.want)
+		}
+	}
+	field(t, Message(M{"meetingMessageType": "meetingRequest"}, false, false), "meeting_message_type", `"meetingRequest"`)
+	field(t, Message(M{}, false, false), "meeting_message_type", `null`)
+}
+
+func TestMeetingOrdinaryMailIsNil(t *testing.T) {
+	if got := Meeting(M{"@odata.type": "#microsoft.graph.message", "event": M{"id": "x"}}); got != nil {
+		t.Fatalf("Meeting = %v", got)
+	}
+	if got := Meeting(M{}); got != nil {
+		t.Fatalf("Meeting = %v", got)
+	}
+}
+
+func TestInstant(t *testing.T) {
+	for _, c := range []struct {
+		dt     M
+		allDay bool
+		want   any
+	}{
+		{M{"dateTime": "2026-12-17T21:00:00.0000000", "timeZone": "UTC"}, false, "2026-12-17T21:00:00Z"},
+		{M{"dateTime": "2026-12-17T21:00:00", "timeZone": "UTC"}, false, "2026-12-17T21:00:00Z"},
+		{M{"dateTime": "2026-12-17T21:00:00.0000000"}, false, "2026-12-17T21:00:00Z"},
+		{M{"dateTime": "2026-12-17T14:00:00.0000000", "timeZone": "America/Denver"}, false, "2026-12-17T21:00:00Z"},
+		// All-day dates are midnight in whatever zone Graph reports.
+		{M{"dateTime": "2026-12-17T00:00:00.0000000", "timeZone": "America/Denver"}, true, "2026-12-17T00:00:00Z"},
+		{M{"dateTime": "2026-12-18T00:00:00.0000000", "timeZone": "UTC"}, true, "2026-12-18T00:00:00Z"},
+		{M{"dateTime": "2026-12-17T14:00:00.0000000", "timeZone": "Mountain Standard Time"}, false, nil},
+		{M{"dateTime": "not a time", "timeZone": "UTC"}, false, nil},
+		{M{}, false, nil},
+	} {
+		if got := instant(c.dt, c.allDay); got != c.want {
+			t.Fatalf("instant(%v, %v) = %v, want %v", c.dt, c.allDay, got, c.want)
+		}
+	}
+	if got := instant(nil, false); got != nil {
+		t.Fatalf("instant(nil) = %v", got)
+	}
+}

@@ -38,6 +38,13 @@ one-click POST to the sender when offered, else Graph's mailto unsubscribe.
 Both contact the sender, so call them only when the user asked to
 unsubscribe. Messages with no usable header need a browser.
 
+Meeting messages: message items carry ` + "`meeting_message_type`" + ` (Graph's
+meetingMessageType, such as meetingRequest or meetingCancelled), null for
+ordinary mail. get_message also returns ` + "`meeting`" + `: the linked calendar
+event's id, start and end (UTC), place, the user's answer and whether it's
+cancelled. Its ` + "`event_id`" + ` is what respond_to_event takes; answering an
+invite emails the organizer, so do it only when the user asked.
+
 Message ids are immutable: Graph is asked for them on every request, so a
 message keeps its id when it moves between folders (archive, move).
 

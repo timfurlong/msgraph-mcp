@@ -86,6 +86,7 @@ func TestDeltaMessagesStartsRound(t *testing.T) {
 			"web_link":                 "https://outlook.office365.com/owa/?ItemID=m1",
 			"parent_folder_id":         "inbox-id",
 			"inference_classification": "focused",
+			"meeting_message_type":     nil,
 		}},
 		"removed":  []any{"m2"},
 		"cursor":   deltaNext,

@@ -30,6 +30,10 @@ const messageFields = "id,createdDateTime,lastModifiedDateTime,changeKey,categor
 	"inferenceClassification,body,sender,from,toRecipients,ccRecipients," +
 	"bccRecipients,replyTo,flag"
 
+// meetingEventExpand asks Graph for an event message's linked calendar
+// event (https://learn.microsoft.com/en-us/graph/api/eventmessage-get).
+const meetingEventExpand = "microsoft.graph.eventMessage/event"
+
 type listMessagesIn struct {
 	FolderID           string  `json:"folder_id"`
 	Mailbox            *string `json:"mailbox"`
@@ -105,10 +109,12 @@ func quoteSearch(query string) (string, error) {
 }
 
 // selectUnsubscribe asks a first page for the unsubscribe headers too. A
-// continuation URL already carries the $select.
+// $select drops every property it doesn't name, so it also names
+// meetingMessageType, through the eventMessage cast. A continuation URL
+// already carries the $select.
 func selectUnsubscribe(q url.Values, include bool) {
 	if include {
-		q.Set("$select", messageFields+",internetMessageHeaders")
+		q.Set("$select", messageFields+",internetMessageHeaders,"+trim.MeetingTypeField)
 	}
 }
 
@@ -178,7 +184,10 @@ func registerMailRead(s *mcp.Server, g *graph.Client) {
 			h, err := g.Do(ctx, "GET", path, url.Values{"$select": {"internetMessageHeaders"}}, nil)
 			headers <- result{h, err}
 		}()
-		msg, err := g.Do(ctx, "GET", path, nil, nil)
+		// The cast $expand fills in an event message's linked calendar
+		// event (ordinary mail ignores it), and UTC keeps its times
+		// unambiguous.
+		msg, err := g.DoPrefer(ctx, "GET", path, url.Values{"$expand": {meetingEventExpand}}, nil, `outlook.timezone="UTC"`)
 		h := <-headers
 		if err != nil {
 			return nil, err
@@ -191,6 +200,7 @@ func registerMailRead(s *mcp.Server, g *graph.Client) {
 		}
 		t := trim.Message(msg, in.IncludeBody, in.IncludeRaw)
 		t["unsubscribe"] = trim.Unsubscribe(msg["internetMessageHeaders"])
+		t["meeting"] = trim.Meeting(msg)
 		return t, nil
 	})
 
