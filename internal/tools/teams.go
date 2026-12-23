@@ -94,7 +94,10 @@ func registerTeams(s *mcp.Server, g *graph.Client) {
 		if err := graph.ValidateLimit(in.Limit, chatMessageMax); err != nil {
 			return nil, err
 		}
-		resp, err := fetchPage(ctx, g, "/chats/"+seg(in.ChatID)+"/messages", top(in.Limit), in.PageToken)
+		// The default lastModifiedDateTime order can put old edits before new replies.
+		q := top(in.Limit)
+		q.Set("$orderby", "createdDateTime desc")
+		resp, err := fetchPage(ctx, g, "/chats/"+seg(in.ChatID)+"/messages", q, in.PageToken)
 		if err != nil {
 			return nil, err
 		}

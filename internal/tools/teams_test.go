@@ -43,7 +43,7 @@ func TestListChatMessages(t *testing.T) {
 	cs, f := newSession(t, func(graphtest.Request) graphtest.Response { return jsonOK(M{"value": []any{chatMsg("m1")}}) })
 	got := callJSON(t, cs, "list_chat_messages", M{"chat_id": "19:abc@thread.v2", "include_body": true})
 	r := f.Last()
-	if r.RawPath != "/chats/19%3Aabc%40thread.v2/messages" || r.Query.Get("$top") != "25" {
+	if r.RawPath != "/chats/19%3Aabc%40thread.v2/messages" || r.Query.Get("$top") != "25" || r.Query.Get("$orderby") != "createdDateTime desc" {
 		t.Fatalf("%s %v", r.RawPath, r.Query)
 	}
 	if got["items"].([]any)[0].(M)["body"] != "<p>hi</p>" {
