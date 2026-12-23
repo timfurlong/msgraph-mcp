@@ -23,12 +23,19 @@ func TestListChats(t *testing.T) {
 	})
 	got := callJSON(t, cs, "list_chats", M{"limit": 10})
 	r := f.Last()
-	if r.Path != "/me/chats" || r.Query.Get("$top") != "10" || r.Query.Get("$expand") != "members,lastMessagePreview" {
+	if r.Path != "/me/chats" || r.Query.Get("$top") != "10" || r.Query.Get("$expand") != "members,lastMessagePreview" || r.Query.Get("$orderby") != "lastMessagePreview/createdDateTime desc" {
 		t.Fatalf("%s %v", r.Path, r.Query)
 	}
 	item := got["items"].([]any)[0].(M)
 	if item["last_message_time"] != "2026-07-03T17:46:28Z" || got["next_page_token"] == nil {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestListChatsLimit50(t *testing.T) {
+	cs, _ := newSession(t, nil)
+	if msg := callErr(t, cs, "list_chats", M{"limit": 51}); msg != "limit must be an integer in 1..50 (got 51)" {
+		t.Fatalf("msg %q", msg)
 	}
 }
 

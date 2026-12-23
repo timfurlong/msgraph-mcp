@@ -71,12 +71,14 @@ func channelPath(teamID, channelID string) string {
 
 func registerTeams(s *mcp.Server, g *graph.Client) {
 	add(s, "list_chats", func(ctx context.Context, in pagedIn) (any, error) {
-		if err := graph.ValidateLimit(in.Limit, 100); err != nil {
+		if err := graph.ValidateLimit(in.Limit, chatMessageMax); err != nil {
 			return nil, err
 		}
 		// lastMessagePreview gives the real last activity; lastUpdatedDateTime
 		// only moves on renames and membership changes.
-		q := url.Values{"$top": {itoa(in.Limit)}, "$expand": {"members,lastMessagePreview"}}
+		q := top(in.Limit)
+		q.Set("$expand", "members,lastMessagePreview")
+		q.Set("$orderby", "lastMessagePreview/createdDateTime desc")
 		resp, err := fetchPage(ctx, g, "/me/chats", q, in.PageToken)
 		if err != nil {
 			return nil, err
