@@ -23,7 +23,7 @@ func TestListChats(t *testing.T) {
 	})
 	got := callJSON(t, cs, "list_chats", M{"limit": 10})
 	r := f.Last()
-	if r.Path != "/me/chats" || r.Query.Get("$top") != "10" || r.Query.Get("$expand") != "members,lastMessagePreview" {
+	if r.Path != "/me/chats" || r.Query.Get("$top") != "10" || r.Query.Get("$expand") != "members,lastMessagePreview" || r.Query.Get("$orderby") != "lastMessagePreview/createdDateTime desc" {
 		t.Fatalf("%s %v", r.Path, r.Query)
 	}
 	item := got["items"].([]any)[0].(M)
@@ -32,11 +32,18 @@ func TestListChats(t *testing.T) {
 	}
 }
 
+func TestListChatsLimit50(t *testing.T) {
+	cs, _ := newSession(t, nil)
+	if msg := callErr(t, cs, "list_chats", M{"limit": 51}); msg != "limit must be an integer in 1..50 (got 51)" {
+		t.Fatalf("msg %q", msg)
+	}
+}
+
 func TestListChatMessages(t *testing.T) {
 	cs, f := newSession(t, func(graphtest.Request) graphtest.Response { return jsonOK(M{"value": []any{chatMsg("m1")}}) })
 	got := callJSON(t, cs, "list_chat_messages", M{"chat_id": "19:abc@thread.v2", "include_body": true})
 	r := f.Last()
-	if r.RawPath != "/chats/19%3Aabc%40thread.v2/messages" || r.Query.Get("$top") != "25" {
+	if r.RawPath != "/chats/19%3Aabc%40thread.v2/messages" || r.Query.Get("$top") != "25" || r.Query.Get("$orderby") != "createdDateTime desc" {
 		t.Fatalf("%s %v", r.RawPath, r.Query)
 	}
 	if got["items"].([]any)[0].(M)["body"] != "<p>hi</p>" {
